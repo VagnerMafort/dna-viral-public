@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout controlled fork
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -61,4 +61,3 @@ jobs:
               --title "Sync upstream ${upstream_sha}" \
               --body "Automated, test-gated synchronization from srmamacoofc1-design/dna-viral-public. Sensitive changes are never auto-merged."
           fi
-
