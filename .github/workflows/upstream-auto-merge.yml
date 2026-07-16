@@ -1,0 +1,45 @@
+name: Merge safe upstream updates
+
+on:
+  workflow_run:
+    workflows: ["Regression Gate"]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: upstream-auto-merge-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  merge-safe-update:
+    if: >-
+      github.repository == 'VagnerMafort/dna-viral-public' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      startsWith(github.event.workflow_run.head_branch, 'sync/upstream-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Merge only non-sensitive upstream changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          pr="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$HEAD_BRANCH" --state open --json number --jq '.[0].number // empty')"
+          [[ -n "$pr" ]] || exit 0
+
+          files="$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json files --jq '.files[].path')"
+          sensitive='^(\.github/|supabase/|package(-lock)?\.json$|src/integrations/supabase/|src/hooks/useAuth|src/.*/auth|services/)'
+
+          if grep -Eq "$sensitive" <<<"$files"; then
+            gh pr comment "$pr" --repo "$GITHUB_REPOSITORY" --body "Automated tests passed, but this update touches security, dependencies, Supabase or service code. It was intentionally left for manual review."
+            exit 0
+          fi
+
+          gh pr merge "$pr" --repo "$GITHUB_REPOSITORY" --squash --delete-branch
+
