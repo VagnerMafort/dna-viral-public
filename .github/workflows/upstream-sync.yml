@@ -1,0 +1,64 @@
+name: Sync upstream safely
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'VagnerMafort/dna-viral-public'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout controlled fork
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Create an upstream update pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/srmamacoofc1-design/dna-viral-public.git
+          git fetch --no-tags upstream main
+
+          if git merge-base --is-ancestor upstream/main origin/main; then
+            echo "Fork already contains the latest upstream commit."
+            exit 0
+          fi
+
+          upstream_sha="$(git rev-parse --short=12 upstream/main)"
+          branch="sync/upstream-${upstream_sha}"
+          git checkout -B "$branch" origin/main
+
+          if ! git merge --no-edit upstream/main; then
+            git merge --abort || true
+            echo "Upstream update has conflicts and requires manual review."
+            exit 1
+          fi
+
+          git push --force-with-lease origin "$branch"
+
+          existing="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state open --json number --jq '.[0].number // empty')"
+          if [[ -z "$existing" ]]; then
+            gh pr create \
+              --repo "$GITHUB_REPOSITORY" \
+              --base main \
+              --head "$branch" \
+              --title "Sync upstream ${upstream_sha}" \
+              --body "Automated, test-gated synchronization from srmamacoofc1-design/dna-viral-public. Sensitive changes are never auto-merged."
+          fi
+
